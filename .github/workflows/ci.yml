@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [krw-cip-toolkit, main]
+  pull_request:
+    branches: [krw-cip-toolkit, main]
+
+jobs:
+  lint-and-smoke:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r krw-cip-toolkit/requirements.txt
+
+      - name: Syntax check
+        run: |
+          python -m py_compile krw-cip-toolkit/scripts/*.py
+
+      - name: Smoke test (--help)
+        run: |
+          python krw-cip-toolkit/scripts/01_ecos_collector.py --help
+          python krw-cip-toolkit/scripts/02_fred_collector.py --help
+          python krw-cip-toolkit/scripts/03_krx_collector.py  --help
+          python krw-cip-toolkit/scripts/04_smbs_collector.py --help
+          python krw-cip-toolkit/scripts/05_calc_cip.py       --help
+          python krw-cip-toolkit/scripts/06_plot_timeseries.py --help
+
+      - name: Shell script syntax
+        run: |
+          bash -n krw-cip-toolkit/run_all.sh
+          bash -n krw-cip-toolkit/setup_and_push.sh
