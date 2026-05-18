@@ -1,116 +1,106 @@
 # krw-cip-toolkit
 
-[![CI](https://github.com/SINLO88/-turerichbot/actions/workflows/ci.yml/badge.svg?branch=krw-cip-toolkit)](https://github.com/SINLO88/-turerichbot/actions/workflows/ci.yml)
+[![CI](https://github.com/SINLO88/krw-cip-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/SINLO88/krw-cip-toolkit/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.9%20|%203.10%20|%203.11%20|%203.12-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 
-USD/KRW Covered Interest Parity (CIP) deviation 실측 toolkit.
-한국은행 ECOS, FRED, KRX, 서울외국환중개(SMBS) 데이터를 수집해 CIP deviation 시계열을 산출합니다.
+KRW/USD Covered Interest Parity (CIP) Deviation 자동 수집·계산·시각화 툴킷.
 
-## CIP 공식
+> **요약** — 한국은행 ECOS, FRED, KRX, 서울외국환중개(SMBS) 4개 공식 데이터 소스에서 1·3개월·1년 KRW IRS·USD SOFR·KRW/USD 현물·NDF 데이터를 수집해 **CIP Deviation (ε)** 를 계산합니다.
+>
+> ε > 0 = USD funding premium 시장 (한국 입장 차익 기회)
+> ε < -20bp = 차익기회 활성
+> ε < -50bp = 시장 이미 알파 반영
 
-```
-CIP deviation (ε) = (r_KRW − r_USD) − Forward Premium
-Forward Premium    = (F − S) / S    (KRW per USD 기준이면 부호 반대)
-```
-
-- `r_KRW`: 통안채 91일물 (ECOS) / 국고채 1Y·3Y·5Y
-- `r_USD`: 3M Term SOFR (FRED) / Treasury 1Y·3Y·5Y
-- `F`: KRX 미국달러선물 분기물 또는 SMBS NDF
-- `S`: USD/KRW 현물
-
-## ε 해석 기준
-
-| ε 범위 | 시장 상태 | Thesis 함의 |
-|---|---|---|
-| ε < -20bp | 시장이 이미 강한 원화 강세 반영 | 알파 기회 제한적 |
-| ε ≈ 0 | 방향성 기대 미반영 | Thesis 알파 기회 큼 |
-| ε > 0 | 시장이 원화 약세 베팅 | 역발상 기회 - 강한 알파 |
+---
 
 ## 빠른 시작
 
 ```bash
-# 1. API 키 발급 (둘 다 무료, 5분)
-#    - ECOS: https://ecos.bok.or.kr/api/#/AuthKey
-#    - FRED: https://fred.stlouisfed.org/docs/api/api_key.html
-
-# 2. 환경 설정
-cp .env.example .env
-# .env 파일 열어서 ECOS_API_KEY, FRED_API_KEY 입력
-
-# 3. 의존성 설치
-pip install -r requirements.txt
-
-# 4. 실행 (시작일·종료일)
-bash run_all.sh 2024-01-01 2026-05-13
+git clone https://github.com/<your-username>/krw-cip-toolkit.git
+cd krw-cip-toolkit
+cp .env.example .env          # API 키 입력 (ECOS_API_KEY, FRED_API_KEY)
+make install                  # pip install -r requirements.txt
+make all                      # 수집 → 계산 → 차트 (output/cip_deviation.png)
 ```
 
-산출물 → `output/`:
-- `cip_deviation_timeseries.csv` 일별 ε 시계열
-- `cip_deviation.png` 차트
-- `cip_analysis.md` 자동 분석 리포트
-
-## Make 명령어
+또는 단계별:
 
 ```bash
-make install      # 의존성 설치
-make all          # 전체 파이프라인 (오늘까지)
-make collect      # 데이터 수집만
-make calc         # 계산만
-make plot         # 차트만
-make clean        # output/ 비우기
-make lint         # 문법 검사
+python scripts/01_ecos_collector.py --start 2024-01-01
+python scripts/02_fred_collector.py --start 2024-01-01
+python scripts/03_krx_collector.py --start 2024-01-01
+python scripts/04_smbs_collector.py --start 2024-01-01    # SMBS 페이지 변경 시 fallback: ECOS
+python scripts/05_calc_cip.py --tenors 3M,1Y
+python scripts/06_plot_timeseries.py
 ```
-
-## 폴더 구조
-
-```
-.
-├── scripts/
-│   ├── 01_ecos_collector.py    한국 금리 (통안채, 국고채)
-│   ├── 02_fred_collector.py    미국 금리 (SOFR, Treasury)
-│   ├── 03_krx_collector.py     KRX 미국달러선물 분기물
-│   ├── 04_smbs_collector.py    서울외국환중개 NDF/CRS/IRS
-│   ├── 05_calc_cip.py          CIP deviation 계산
-│   └── 06_plot_timeseries.py   시계열 차트
-├── docs/
-│   ├── data_sources.md         11개 변수 데이터 소스 매핑
-│   ├── methodology.md          CIP 이론·해석·caveats
-│   └── github_upload_guide.ko.md
-├── .github/
-│   ├── ISSUE_TEMPLATE/bug_report.md
-│   └── workflows/ci.yml        Python 3.9~3.12 CI
-├── output/                     (실행 시 생성)
-├── .env.example                API 키 템플릿
-├── requirements.txt
-├── run_all.sh                  전체 파이프라인
-├── setup_and_push.sh           GitHub 1줄 업로드 (옵션)
-├── Makefile
-├── LICENSE                     MIT
-└── CONTRIBUTING.md
-```
-
-## 학술 참고
-
-- Du, Tepper, Verdelhan (2018) "Deviations from Covered Interest Rate Parity"
-- BIS Working Paper No 590 "Covered interest parity lost: understanding the cross-currency basis"
-- BIS Bulletin No 105 (Hyun Song Shin, 2025) "US dollar's slide in April 2025: the role of FX hedging"
-
-## 데이터 소스
-
-| 변수 | 소스 | 무료 |
-|---|---|---|
-| 통안채·국고채 금리 | 한국은행 ECOS Open API | ✓ |
-| SOFR·Treasury | FRED Open API | ✓ |
-| USD/KRW 선물·현물 | KRX (pykrx) | ✓ |
-| NDF·CRS·IRS | 서울외국환중개 SMBS | ✓ (스크래핑) |
-
-자세한 소스 매핑은 [`docs/data_sources.md`](docs/data_sources.md) 참고.
-
-## 라이선스
-
-MIT. 데이터 자체의 저작권은 각 제공기관(ECOS·FRED·KRX·SMBS)에 귀속.
 
 ---
 
-In English: USD/KRW Covered Interest Parity deviation measurement toolkit. Collects data from Bank of Korea ECOS, FRED, KRX, and Seoul Money Brokerage to compute ε = (r_KRW − r_USD) − Forward Premium. Use `bash run_all.sh START END` after setting API keys in `.env`.
+## 데이터 소스 (11개 시계열)
+
+| 출처 | 항목 | API/스크래핑 | 인증 |
+|---|---|---|---|
+| **ECOS (한국은행)** | 기준금리, CD 91d, KRW IRS 1M/3M/1Y | REST JSON | 무료 API 키 |
+| **FRED (St. Louis Fed)** | SOFR, SOFR 30D avg, 1Y Treasury | REST JSON | 무료 API 키 |
+| **KRX 정보데이터시스템** | USD/KRW 분기물 선물 (만기·종가·OI) | CSV (POST) | 없음 |
+| **SMBS (서울외국환중개)** | KRW/USD 현물, NDF 1M/3M/1Y, CRS basis | HTML 스크래핑 | 없음 |
+
+자세한 매핑은 [`docs/data_sources.md`](docs/data_sources.md) 참조.
+
+---
+
+## CIP 공식
+
+테너 T(년) 에서:
+
+```
+ε = (r_KRW − r_USD) × T  −  (F − S) / S
+```
+
+- `r_KRW` = KRW IRS (annualized, ACT/365)
+- `r_USD` = USD SOFR OIS or Treasury (ACT/360 → ACT/365 환산)
+- `S` = KRW/USD 현물 (서울외국환중개 매매기준율)
+- `F` = NDF outright (SMBS) 또는 KRX 미국달러선물 분기물 보간
+
+상세 해석: [`docs/methodology.md`](docs/methodology.md).
+
+---
+
+## 출력 예시
+
+```
+output/
+├── ecos_rates.parquet         # 일별 KRW 금리
+├── fred_rates.parquet         # 일별 USD 금리
+├── krx_usdkrw_futures.parquet # 분기 선물 OHLC/만기
+├── smbs_fx.parquet            # 현물 + NDF
+├── cip_deviation.parquet      # ε 시계열 (1M/3M/1Y)
+├── cip_deviation.csv
+└── cip_deviation.png          # 시각화
+```
+
+---
+
+## 데이터 수집 자동화 (cron)
+
+```cron
+# 매 영업일 18:00 KST 수집·계산·차트 갱신
+0 18 * * 1-5  cd /path/to/krw-cip-toolkit && make all >> output/cron.log 2>&1
+```
+
+---
+
+## Claude Code (CLI) 위임 예시
+
+```
+이 toolkit 으로 2024-01-01 ~ 오늘 CIP deviation 수집하고,
+1Y deviation 이 -50bp 이하로 떨어진 구간 마킹 후 차트 만들어줘.
+SMBS 스크래퍼 실패하면 페이지 구조 확인하고 04_smbs_collector.py 수정.
+```
+
+---
+
+## 라이선스
+
+[MIT](LICENSE) — 데이터 자체는 각 출처(BOK / Fed / KRX / SMBS) 라이선스 준수.

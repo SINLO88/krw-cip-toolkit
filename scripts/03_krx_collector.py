@@ -1,87 +1,124 @@
 #!/usr/bin/env python3
-"""03_krx_collector.py
-KRX에서 USD/KRW 현물·선물 시계열을 수집.
+"""KRX 미국달러선물 (USD/KRW Futures) collector — 분기물 종가·만기·OI.
 
-pykrx 또는 KRX OpenAPI/HTML 페이지에서:
-  - USD/KRW 현물 (매매기준율 대용)
-  - 미국달러선물 분기물 가격 (USDQ-26-03, USDQ-26-06 ...)
+우선순위:
+ 1) pykrx 패키지 (안정) — 설치되어 있으면 사용
+ 2) data.krx.co.kr 직접 POST (백업)
 
-NB. KRX는 별도 API 키 없이 pykrx 라이브러리 사용 가능.
+사용: python scripts/03_krx_collector.py --start 2024-01-01
+출력: output/krx_usdkrw_futures.parquet
 """
 from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime, timedelta
+import time
+from datetime import date, timedelta
 from pathlib import Path
-from typing import List
 
 import pandas as pd
+import requests
 
-try:
-    from pykrx import stock
-    PYKRX_OK = True
-except ImportError:
-    PYKRX_OK = False
+ROOT = Path(__file__).resolve().parent.parent
+OUTDIR = ROOT / "output"
+OUTDIR.mkdir(exist_ok=True)
+
+KRX_URL = "http://data.krx.co.kr/comm/bldAttendant/getJsonData.cmd"
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+    "Referer": "http://data.krx.co.kr/contents/MDC/MDI/mdiLoader/index.cmd",
+    "X-Requested-With": "XMLHttpRequest",
+}
 
 
-def fetch_spot(start: str, end: str) -> pd.DataFrame:
-    """USD/KRW 현물 (FRED 백업이 더 안정적이지만 KRX 매매기준율을 우선)."""
-    if not PYKRX_OK:
-        return pd.DataFrame()
+def try_pykrx(start: str, end: str) -> pd.DataFrame | None:
     try:
-        # pykrx는 직접 USD/KRW 현물 함수가 없음 → ECOS 또는 FRED에서 수집
-        # 여기서는 placeholder. 실제는 05_calc_cip.py에서 다른 소스의 spot을 join
+        from pykrx import derivatives as der
+    except ImportError:
+        return None
+    # pykrx: USD 선물 = "USD"
+    s, e = start.replace("-", ""), end.replace("-", "")
+    try:
+        df = der.get_derivative_ohlcv_by_date(s, e, "USD")
+        if df is None or df.empty:
+            return None
+        df = df.reset_index().rename(columns={
+            "날짜": "date", "시가": "open", "고가": "high",
+            "저가": "low", "종가": "close", "거래량": "volume", "미결제약정": "oi",
+        })
+        df["date"] = pd.to_datetime(df["date"])
+        df["source"] = "pykrx"
+        return df
+    except Exception as ex:
+        print(f"[WARN] pykrx 실패: {ex}", file=sys.stderr)
+        return None
+
+
+def fetch_krx_direct(d: date) -> pd.DataFrame:
+    """단일 영업일의 USD 분기물 가격 (KRX 정보데이터시스템)."""
+    payload = {
+        "bld": "dbms/MDC/STAT/standard/MDCSTAT12501",
+        "prodId": "KRDRVFUUSD",   # USD futures product code
+        "trdDd": d.strftime("%Y%m%d"),
+        "money": "1",
+        "csvxls_isNo": "false",
+    }
+    r = requests.post(KRX_URL, data=payload, headers=HEADERS, timeout=20)
+    r.raise_for_status()
+    js = r.json()
+    rows = js.get("output", [])
+    if not rows:
         return pd.DataFrame()
-    except Exception as e:
-        print(f"  KRX spot FAILED: {e}", file=sys.stderr)
-        return pd.DataFrame()
+    df = pd.DataFrame(rows)
+    df["date"] = pd.to_datetime(d)
+    df["source"] = "krx_http"
+    return df
 
 
-def fetch_usd_futures(start: str, end: str) -> pd.DataFrame:
-    """KRX 미국달러선물 분기물 가격.
+def main() -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--start", default="2024-01-01")
+    p.add_argument("--end", default=date.today().isoformat())
+    p.add_argument("--out", default=str(OUTDIR / "krx_usdkrw_futures.parquet"))
+    p.add_argument("--sleep", type=float, default=0.3)
+    args = p.parse_args()
 
-    pykrx에 직접 통화선물 API는 없으므로 KRX OpenAPI 또는
-    데이터·파생상품 사이트 직접 크롤링이 필요.
-    환경에 따라 추가 라이브러리(예: pykrx-derivatives)나
-    별도 사이트 스크래퍼 작성이 필요할 수 있음.
-    """
-    print("  KRX futures: 직접 KRX 데이터·파생상품 정보시스템에서 수집 권장")
-    print("  https://data.krx.co.kr/contents/MDC/MDI/mdiLoader/index.cmd?menuId=MDC0201020401")
-    return pd.DataFrame()
+    # 1) pykrx 시도
+    df = try_pykrx(args.start, args.end)
+    if df is not None and not df.empty:
+        df.to_parquet(args.out)
+        df.to_csv(str(Path(args.out).with_suffix(".csv")), index=False)
+        print(f"[done/pykrx] {args.out} ({len(df)} rows)")
+        return 0
 
+    # 2) 직접 호출 (영업일 루프)
+    print("[info] pykrx 미설치/실패 → KRX HTTP fallback", file=sys.stderr)
+    start = date.fromisoformat(args.start)
+    end = date.fromisoformat(args.end)
+    cur = start
+    frames = []
+    while cur <= end:
+        if cur.weekday() < 5:  # 월-금
+            try:
+                f = fetch_krx_direct(cur)
+                if not f.empty:
+                    frames.append(f)
+                    print(f"[ok] {cur}: {len(f)} contracts")
+            except Exception as ex:
+                print(f"[WARN] {cur}: {ex}", file=sys.stderr)
+            time.sleep(args.sleep)
+        cur += timedelta(days=1)
 
-def main(argv: List[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--start", required=True, help="YYYY-MM-DD")
-    p.add_argument("--end",   required=True, help="YYYY-MM-DD")
-    p.add_argument("--outdir", default="output")
-    args = p.parse_args(argv)
-
-    outdir = Path(args.outdir)
-    outdir.mkdir(parents=True, exist_ok=True)
-
-    print(f"KRX: {args.start} ~ {args.end}")
-    if not PYKRX_OK:
-        print("  pykrx not installed. Run: pip install pykrx", file=sys.stderr)
-        # 계속 진행 (선물은 별도 처리 가능)
-
-    print("[1/2] USD/KRW spot...")
-    spot = fetch_spot(args.start, args.end)
-    if not spot.empty:
-        spot.to_csv(outdir / "krx_spot.csv", index_label="date")
-        print(f"  Saved krx_spot.csv ({len(spot)} rows)")
-
-    print("[2/2] USD futures (quarterly)...")
-    fut = fetch_usd_futures(args.start, args.end)
-    if not fut.empty:
-        fut.to_csv(outdir / "krx_futures.csv", index_label="date")
-        print(f"  Saved krx_futures.csv ({len(fut)} rows)")
-    else:
-        print("  No futures data collected. See docstring for manual collection.")
-
+    if not frames:
+        print("[ERR] 수집 0건", file=sys.stderr)
+        return 1
+    out = pd.concat(frames, ignore_index=True)
+    out.to_parquet(args.out)
+    out.to_csv(str(Path(args.out).with_suffix(".csv")), index=False)
+    print(f"[done/krx_http] {args.out} ({len(out)} rows)")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())
